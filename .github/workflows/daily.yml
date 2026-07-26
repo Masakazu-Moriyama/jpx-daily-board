@@ -1,0 +1,47 @@
+yaml
+name: daily-jpx-board
+
+on:
+  schedule:
+    # 平日 20:30 JST (= 11:30 UTC)。JPXの建玉残高表・手口の掲載後に実行
+    - cron: '30 11 * * 1-5'
+  workflow_dispatch: {}      # 手動実行ボタンも有効
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium --with-deps
+
+      - name: Run daily build
+        run: python daily.py
+
+      - name: Commit outputs
+        run: |
+          git config user.name  "jpx-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add outputs data
+          git diff --cached --quiet || git commit -m "daily build $(date +%Y-%m-%d)"
+          git push
+
+      - name: Read output date
+        id: d
+        run: echo "day=$(cat outputs/latest.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload note assets (1クリックDL用)
+        uses: actions/upload-artifact@v4
+        with:
+          name: note_assets_${{ steps.d.outputs.day }}
+          path: outputs/${{ steps.d.outputs.day }}
