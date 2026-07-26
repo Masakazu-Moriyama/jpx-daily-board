@@ -1,0 +1,49 @@
+# JPX日次ボード自動生成（日経225オプション建玉・手口・外資動向）
+
+毎営業日20:30(JST)に自動で、JPX公開データから以下を生成してこのリポジトリに保存します。
+
+- `outputs/YYYYMMDD/board_YYYYMMDD.xlsx` — 3シート入りExcel（建玉ボード／手口／オプションNet集計）
+- `outputs/YYYYMMDD/summary.json` — note記事執筆用の要約データ
+- `outputs/YYYYMMDD/*.png` — noteにそのまま貼れる表画像6枚
+  （手口系統別・ラージ各社Net売買/建玉・外資13社オプションNet・建玉ボード期近P/C）
+- `data/temiguchi_history.json` — 手口累計の履歴（自動で積み上がり）
+
+## セットアップ（初回だけ・約10分）
+
+1. [github.com](https://github.com) でアカウントを作成（無料）
+2. 右上「＋」→「New repository」→ 名前は `jpx-daily-board` など、**Private** を選んで作成
+3. 「uploading an existing file」リンク（または Add file → Upload files）を開き、
+   この一式のファイル・フォルダを**フォルダ構成ごと**ドラッグ＆ドロップして Commit
+   （`.github/workflows/daily.yml` が入っていることが重要です）
+4. リポジトリ上部の **Actions** タブ → 有効化の確認が出たら Enable
+5. Actions → `daily-jpx-board` → **Run workflow** ボタンで手動実行してテスト
+   （2〜3分後に `outputs/日付/` フォルダが増えていれば成功）
+
+以後は平日20:30に全自動で動きます。何もしなくてOKです。
+
+## 料金について
+
+GitHub Actions は Private リポジトリでも**月2,000分まで無料**です。
+この処理は1回2〜3分 × 月20営業日 ≒ **月60分程度**なので、無料枠に余裕で収まります。
+クレジットカード登録も不要です（Public リポジトリなら無制限）。
+
+## 毎日の受け取り方（かんたん）
+
+1. リポジトリの **Actions** タブを開く
+2. いちばん上（最新）の実行をクリック
+3. ページ下部の **Artifacts** にある `note_assets_日付` をクリック → zipがPCに保存される
+4. 展開すると summary.json と画像PNG一式が入っています
+   （summary.json を Claude に添付すれば記事原稿が届きます）
+
+## 手動で動かしたいとき
+
+Actions タブ → daily-jpx-board → Run workflow。
+JPXの掲載が遅れている日は自動で直近営業日に切り替えます（最大4営業日さかのぼり）。
+
+## ローカルテスト
+
+```
+pip install -r requirements.txt
+playwright install chromium
+python daily.py --local 20260710   # 手元にその日のJPXファイルがある場合
+```
