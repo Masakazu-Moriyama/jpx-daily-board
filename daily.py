@@ -448,9 +448,7 @@ def main():
 
     outdir = os.path.join("outputs", day)
     os.makedirs(outdir, exist_ok=True)
-      import shutil; shutil.copy(files["oi"],
-    os.path.join(outdir,
-    os.path.basename(files["oi"])))
+      import shutil; shutil.copy(files["oi"], os.path.join(outdir, os.path.basename(files["oi"])))
     out_xlsx = os.path.join(outdir, f"board_{day}.xlsx")
 
     cmd = [sys.executable, "jpx_option_board.py",
