@@ -82,20 +82,23 @@ def main():
         for name, v in t.items():
             if name not in cum:
                 order.append(name)
-                cum[name] = {"P": {}, "C": {}, "days": 0}
+                cum[name] = {"P": {}, "C": {}, "days": 0, "byM": {}}
             c = cum[name]
             c["days"] += 1
             months.setdefault(v["m"], set()).add(d)
+            bm = c["byM"].setdefault(v["m"], {"P": {}, "C": {}})
             for side in ("P", "C"):
                 for k, vol in v[side].items():
                     c[side][k] = c[side].get(k, 0) + vol
+                    bm[side][k] = bm[side].get(k, 0) + vol
     tables = []
     for name in order:
         c = cum[name]
         put = sorted(({"strike": k, "vol": v} for k, v in c["P"].items()), key=lambda x: -x["vol"])
         call = sorted(({"strike": k, "vol": v} for k, v in c["C"].items()), key=lambda x: -x["vol"])
         tables.append({"name": name, "days": c["days"], "putTotal": sum(x["vol"] for x in put), "callTotal": sum(x["vol"] for x in call),
-                       "total": sum(x["vol"] for x in put) + sum(x["vol"] for x in call), "put": put, "call": call})
+                       "total": sum(x["vol"] for x in put) + sum(x["vol"] for x in call), "put": put, "call": call,
+                       "byMonth": {m: {"P": {str(k): v for k, v in sorted(b["P"].items())}, "C": {str(k): v for k, v in sorted(b["C"].items())}} for m, b in sorted(c["byM"].items())}})
     doc = {
         "title": "オプションNet集計 累計（全期間）",
         "note": "jpx-daily-board の各営業日の「オプションNet集計」（その日の期近限月、各社の行使価格別の取引高）を、限月を区別せずに足し上げたもの。手口は売り買いの合算。",
@@ -113,51 +116,93 @@ def main():
 
 
 def write_xlsx(doc):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "累計"
-    thin = Side(style="thin", color="BFBFBF")
+    """元の「オプションNet集計表」と同じ形：左にPUT、中央に行使価格、右にCALL（左右対称）。
+    日付の列の代わりに限月ごとの列を並べ、行使価格のすぐ隣に全期間の累計を置く。値のあるセルは黄色。"""
+    from openpyxl.utils import get_column_letter
+
+    thin = Side(style="thin", color="000000")
     bd = Border(left=thin, right=thin, top=thin, bottom=thin)
-    fp = PatternFill("solid", fgColor="FCE4EC")
-    fc = PatternFill("solid", fgColor="E3F2FD")
-    fh = PatternFill("solid", fgColor="1F2937")
-    for col, w in zip("ABCDE", (14, 14, 12, 14, 14)):
-        ws.column_dimensions[col].width = w
+    f_put = PatternFill("solid", fgColor="00B0F0")
+    f_call = PatternFill("solid", fgColor="FFC000")
+    f_k = PatternFill("solid", fgColor="E2EFDA")
+    f_hit = PatternFill("solid", fgColor="FFFF99")
+    f_sum = PatternFill("solid", fgColor="DDEBF7")
+    f_sumc = PatternFill("solid", fgColor="FFF2CC")
+    months = sorted(doc["months"])
+    mlab = lambda m: f"{int(m[2:])}月限"
     f, t = doc["from"] or "", doc["to"] or ""
-    ws.cell(1, 1, f"オプションNet集計 累計（{f[:4]}/{f[4:6]}/{f[6:]}〜{t[:4]}/{t[4:6]}/{t[6:]}・{doc['days']}営業日・全限月）").font = Font(bold=True, size=12)
-    ws.cell(2, 1, doc["note"]).font = Font(size=9, color="6B7280")
-    r = 4
+    period = f"{f[:4]}/{f[4:6]}/{f[6:]}〜{t[:4]}/{t[4:6]}/{t[6:]}・{doc['days']}営業日"
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    nm = len(months)
+    kc = nm + 2  # 行使価格の列（PUT: 限月nm列＋累計1列）
     for tb in doc["tables"]:
-        ws.cell(r, 1, f"{tb['name']}　累計（{tb['days']}日）").font = Font(bold=True)
-        r += 1
-        for c, (txt, fill) in enumerate((("PUT 累計", fp), ("PUT 順位", fp), ("行使価格", fh), ("CALL 累計", fc), ("CALL 順位", fc)), 1):
-            x = ws.cell(r, c, txt)
-            x.fill = fill
-            x.font = Font(bold=True, color="FFFFFF" if fill is fh else "000000")
+        title = re.sub(r"[\\/*?:\[\]]", "", tb["name"])[:31] or "表"
+        ws = wb.create_sheet(title)
+        ws.cell(1, 1, f"{tb['name']}オプション集計表（累計：{period}・全限月）").font = Font(size=12)
+        # 見出し2段
+        ws.cell(2, 1, "PUT")
+        ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=kc - 1)
+        ws.cell(2, kc, "行使価格")
+        ws.merge_cells(start_row=2, start_column=kc, end_row=3, end_column=kc)
+        ws.cell(2, kc + 1, "CALL")
+        ws.merge_cells(start_row=2, start_column=kc + 1, end_row=2, end_column=2 * kc - 1)
+        for c in range(1, 2 * kc):
+            x = ws.cell(2, c)
+            x.fill = f_put if c < kc else f_k if c == kc else f_call
+            x.font = Font(color="FFFFFF" if c != kc else "000000")
+            x.alignment = Alignment(horizontal="center", vertical="center")
+            x.border = bd
+        put_cols = [(i + 1, months[i]) for i in range(nm)] + [(nm + 1, "SUM")]
+        call_cols = [(kc + 1, "SUM")] + [(kc + 2 + i, months[nm - 1 - i]) for i in range(nm)]
+        for c, m in put_cols + call_cols:
+            x = ws.cell(3, c, "累計" if m == "SUM" else mlab(m))
             x.alignment = Alignment(horizontal="center")
             x.border = bd
-        r += 1
+            x.font = Font(bold=(m == "SUM"))
+        ws.cell(3, kc).border = bd
+        # 行使価格：値のある範囲を125円刻みで切れ目なく並べる
+        ks = {int(k) for m in tb["byMonth"].values() for side in ("P", "C") for k in m[side]}
+        if not ks:
+            continue
+        lo, hi = min(ks), max(ks)
+        grid = sorted(set(range(lo - lo % 125, hi + 125, 125)) | ks, reverse=True)
         P = {x["strike"]: x["vol"] for x in tb["put"]}
         C = {x["strike"]: x["vol"] for x in tb["call"]}
-        prank = {x["strike"]: i + 1 for i, x in enumerate(tb["put"])}
-        crank = {x["strike"]: i + 1 for i, x in enumerate(tb["call"])}
-        for k in sorted(set(P) | set(C), reverse=True):
-            vals = (P.get(k), prank.get(k), k, C.get(k), crank.get(k))
-            for c, v in enumerate(vals, 1):
+        r = 4
+        for k in grid:
+            kx = ws.cell(r, kc, k)
+            kx.fill, kx.border, kx.number_format = f_k, bd, "#,##0"
+            kx.alignment = Alignment(horizontal="center")
+            for c, m in put_cols:
+                v = P.get(k) if m == "SUM" else tb["byMonth"][m]["P"].get(str(k)) if m in tb["byMonth"] else None
                 x = ws.cell(r, c, v)
-                x.border = bd
-                x.number_format = "#,##0" if c in (1, 3, 4) else "0"
-                if c in (1, 2) and v is not None:
-                    x.fill = fp
-                if c in (4, 5) and v is not None:
-                    x.fill = fc
+                x.border, x.number_format = bd, "#,##0"
+                if v:
+                    x.fill = f_sum if m == "SUM" else f_hit
+            for c, m in call_cols:
+                v = C.get(k) if m == "SUM" else tb["byMonth"][m]["C"].get(str(k)) if m in tb["byMonth"] else None
+                x = ws.cell(r, c, v)
+                x.border, x.number_format = bd, "#,##0"
+                if v:
+                    x.fill = f_sumc if m == "SUM" else f_hit
             r += 1
-        for c, v in ((1, tb["putTotal"]), (3, "合計"), (4, tb["callTotal"])):
-            x = ws.cell(r, c, v)
-            x.font = Font(bold=True)
-            x.border = bd
-            x.number_format = "#,##0"
-        r += 2
+        # 合計の行
+        ws.cell(r, kc, "合計").border = bd
+        ws.cell(r, kc).alignment = Alignment(horizontal="center")
+        for c, m in put_cols:
+            v = tb["putTotal"] if m == "SUM" else sum(tb["byMonth"].get(m, {"P": {}})["P"].values())
+            x = ws.cell(r, c, v or None)
+            x.font, x.border, x.number_format = Font(bold=True), bd, "#,##0"
+        for c, m in call_cols:
+            v = tb["callTotal"] if m == "SUM" else sum(tb["byMonth"].get(m, {"C": {}})["C"].values())
+            x = ws.cell(r, c, v or None)
+            x.font, x.border, x.number_format = Font(bold=True), bd, "#,##0"
+        ws.cell(r + 2, 1, "各限月の列は、その限月が期近だった日の取引高の合計。累計は全限月・全期間の合計。手口は売り買いの合算。").font = Font(size=9, color="6B7280")
+        for c in range(1, 2 * kc):
+            ws.column_dimensions[get_column_letter(c)].width = 9 if c != kc else 10
+        ws.freeze_panes = ws.cell(4, 1)
     wb.save(os.path.join(OUT, "optnet_cum.xlsx"))
 
 
