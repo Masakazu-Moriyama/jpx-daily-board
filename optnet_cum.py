@@ -133,6 +133,14 @@ def write_xlsx(doc, byday, days):
     f_m = [PatternFill("solid", fgColor=c) for c in ("F2F2F2", "D9D9D9")]
     f, t = doc["from"] or "", doc["to"] or ""
     period = f"{f[:4]}/{f[4:6]}/{f[6:]}〜{t[:4]}/{t[4:6]}/{t[6:]}・{doc['days']}営業日"
+    # 日付の列は直近1か月分だけ（累計は全期間のまま）
+    if days:
+        last = dt.date(int(days[-1][:4]), int(days[-1][4:6]), int(days[-1][6:]))
+        y, m = (last.year, last.month - 1) if last.month > 1 else (last.year - 1, 12)
+        import calendar
+        cut = dt.date(y, m, min(last.day, calendar.monthrange(y, m)[1]))
+        days = [d for d in days if dt.date(int(d[:4]), int(d[4:6]), int(d[6:])) > cut]
+    shown = f"{int(days[0][4:6])}/{int(days[0][6:])}〜{int(days[-1][4:6])}/{int(days[-1][6:])}" if days else ""
     nd = len(days)
     kc = nd + 2  # 行使価格の列（PUT: 日付nd列＋累計1列）
     dl = lambda d: f"{int(d[4:6])}/{int(d[6:])}"
@@ -144,7 +152,7 @@ def write_xlsx(doc, byday, days):
         mon = {d: BD[d]["m"] for d in BD}
         title = re.sub(r"[\\/*?:\[\]]", "", tb["name"])[:31] or "表"
         ws = wb.create_sheet(title)
-        ws.cell(1, 1, f"{tb['name']}オプション集計表（累計：{period}・全限月）").font = Font(size=12)
+        ws.cell(1, 1, f"{tb['name']}オプション集計表（日付は直近1か月：{shown}／累計は全期間：{period}・全限月）").font = Font(size=12)
         # 2段目：PUT / 行使価格 / CALL
         ws.cell(2, 1, "PUT")
         ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=kc - 1)
@@ -187,7 +195,7 @@ def write_xlsx(doc, byday, days):
             x.alignment = Alignment(horizontal="center")
             x.border = bd
             x.font = Font(bold=(d == "SUM"))
-        ks = {k for v in BD.values() for side in ("P", "C") for k in v[side]}
+        ks = {x["strike"] for x in tb["put"] + tb["call"]}
         if not ks:
             continue
         lo, hi = min(ks), max(ks)
@@ -214,7 +222,7 @@ def write_xlsx(doc, byday, days):
                 v = total if d == "SUM" else sum(BD.get(d, {}).get(side, {}).values())
                 x = ws.cell(r, c, v or None)
                 x.font, x.border, x.number_format = Font(bold=True), bd, "#,##0"
-        ws.cell(r + 2, 1, "日付の列は各営業日のその日の期近限月の取引高。累計は全限月・全期間の合計。手口は売り買いの合算。").font = Font(size=9, color="6B7280")
+        ws.cell(r + 2, 1, "日付の列は直近1か月の各営業日（その日の期近限月）の取引高。累計は表示していない日も含む全限月・全期間の合計。手口は売り買いの合算。").font = Font(size=9, color="6B7280")
         for c in range(1, 2 * kc):
             ws.column_dimensions[get_column_letter(c)].width = 7 if c not in (kc, nd + 1, kc + 1) else 9
         ws.freeze_panes = ws.cell(5, 1)
