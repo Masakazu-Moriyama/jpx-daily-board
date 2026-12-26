@@ -35,6 +35,10 @@ jobs:
         continue-on-error: true
         run: python optnet_cum_png.py
 
+      - name: Futures net by firm (last month, split at SQ)
+        continue-on-error: true
+        run: python fut_net_cum.py
+
       - name: Commit outputs
         run: |
           git config user.name  "jpx-bot"
